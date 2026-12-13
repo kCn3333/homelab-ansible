@@ -76,13 +76,16 @@ During automatic maintenance each host advances independently within its batch.
 The next batch starts when both hosts finish. A host that is unreachable at
 initial fact gathering is marked `SKIPPED`. After a successful upgrade and
 systemd checks, a pending reboot triggers an automatic restart only for members
-of `reboot_approved`. Membership grants approval on every run. Other hosts
-with a pending reboot receive a notification.
+of `reboot_approved`. Membership grants approval on every run.
 
 Both reboot workflows require healthy systemd before the restart. After SSH
 returns they verify that the reboot marker has cleared and systemd is healthy.
-A verified reboot sends a completion notification. A maintenance or reboot
-failure triggers a failure notification and a failed job after the summary.
+Automatic maintenance sends one ntfy report after all batches, before marking
+any maintenance failures. It counts hosts with package upgrades, initially
+unreachable hosts and verified reboots across the selected inventory. The report
+names hosts with pending reboots, failed or incomplete maintenance and
+pre-existing failed systemd units. The standalone reboot playbook sends its
+own final success or failure notification.
 Notifications use `MAINTENANCE_NTFY_URL` and `MAINTENANCE_NTFY_TOKEN` from
 the Semaphore secret environment.
 

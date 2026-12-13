@@ -185,28 +185,6 @@
             - automatic_reboot_required.stat.exists
             - "'reboot_approved' in group_names"
 
-        - name: Notify that a reboot is required
-          ansible.builtin.uri:
-            url: >-
-              {{ lookup('ansible.builtin.env', 'MAINTENANCE_NTFY_URL', default='') }}
-            method: POST
-            headers:
-              Authorization: >-
-                Bearer {{ lookup('ansible.builtin.env', 'MAINTENANCE_NTFY_TOKEN', default='') }}
-              Title: "Reboot required: {{ inventory_hostname }}"
-              Priority: default
-              Tags: warning
-            body: >-
-              Automatic maintenance completed on {{ inventory_hostname }} and the host
-              requires a reboot.
-            status_code: 200
-          delegate_to: localhost
-          become: false
-          no_log: true
-          when:
-            - automatic_reboot_required.stat.exists
-            - "'reboot_approved' not in group_names"
-
         - name: Record successful automatic maintenance
           ansible.builtin.set_fact:
             automatic_maintenance_status: OK
@@ -231,40 +209,21 @@
                 {{ automatic_orphaned_failed_units | default([]) | length }}
 
       rescue:
-        - name: Attempt automatic maintenance failure notification
-          ansible.builtin.uri:
-            url: >-
-              {{ lookup('ansible.builtin.env', 'MAINTENANCE_NTFY_URL', default='') }}
-            method: POST
-            headers:
-              Authorization: >-
-                Bearer {{ lookup('ansible.builtin.env', 'MAINTENANCE_NTFY_TOKEN', default='') }}
-              Title: "Maintenance failed: {{ inventory_hostname }}"
-              Priority: high
-              Tags: rotating_light
-            body: "Automatic APT maintenance failed on {{ inventory_hostname }}."
-            status_code: 200
-          delegate_to: localhost
-          become: false
-          no_log: true
-          failed_when: false
-
         # Defer failure until after the summary so every selected host is processed.
         - name: Record failed automatic maintenance
           ansible.builtin.set_fact:
             automatic_maintenance_status: FAILED
+            automatic_failed_step: "{{ ansible_failed_task.name }}"
 
 - name: Summarize automatic APT maintenance
   hosts: update_automatic
   gather_facts: false
   become: false
   tasks:
-    - name: Build automatic maintenance result table
+    - name: Collect results for all selected hosts
       ansible.builtin.set_fact:
-        automatic_maintenance_result_table: |
-          {% set width = ([4] + (ansible_play_hosts_all | map('length') | list)) | max %}
-          {{ '%-*s | %-10s | %-14s | %s' | format(width, 'HOST', 'RESULT', 'APT UPGRADE', 'REBOOT') }}
-          {{ '-' * width }}-+------------+----------------+----------------
+        automatic_results: |-
+          {% set rows = [] %}
           {% for host in ansible_play_hosts_all %}
           {% set h = hostvars[host] %}
           {% set upgrade = h.automatic_apt_upgrade | default({}) %}
@@ -281,7 +240,33 @@
           {% elif 'changed' in upgrade and not upgrade.get('skipped', false) %}
           {% set packages = 'UPDATED' if upgrade.changed else 'UP TO DATE' %}
           {% endif %}
-          {{ '%-*s | %-10s | %-14s | %s' | format(width, host, h.automatic_maintenance_status | default('INCOMPLETE'), packages, reboot_status) }}
+          {% set status = h.automatic_maintenance_status | default('INCOMPLETE') %}
+          {% set actions = [] %}
+          {% if status == 'FAILED' %}
+          {% set _ = actions.append('sprawdź błąd zadania „' ~ h.automatic_failed_step ~ '”') %}
+          {% elif status == 'INCOMPLETE' %}
+          {% set _ = actions.append('sprawdź nieukończony przebieg') %}
+          {% endif %}
+          {% if reboot_status == 'PENDING' %}
+          {% set _ = actions.append('wymagany restart') %}
+          {% endif %}
+          {% if h.automatic_preexisting_failed_units | default([]) %}
+          {% set _ = actions.append('sprawdź usługi systemd: ' ~ h.automatic_preexisting_failed_units | join(', ')) %}
+          {% endif %}
+          {% set _ = rows.append(dict(host=host, status=status, packages=packages, reboot=reboot_status,
+                                      action=actions | join('; '))) %}
+          {% endfor %}
+          {{ rows }}
+      run_once: true
+
+    - name: Build automatic maintenance result table
+      ansible.builtin.set_fact:
+        automatic_maintenance_result_table: |
+          {% set width = ([4] + (ansible_play_hosts_all | map('length') | list)) | max %}
+          {{ '%-*s | %-10s | %-14s | %s' | format(width, 'HOST', 'RESULT', 'APT UPGRADE', 'REBOOT') }}
+          {{ '-' * width }}-+------------+----------------+----------------
+          {% for row in automatic_results %}
+          {{ '%-*s | %-10s | %-14s | %s' | format(width, row.host, row.status, row.packages, row.reboot) }}
           {% endfor %}
       run_once: true
 
@@ -289,6 +274,34 @@
       ansible.builtin.debug:
         msg: "{{ automatic_maintenance_result_table.splitlines() }}"
       run_once: true
+
+    - name: Send the automatic maintenance report to ntfy
+      ansible.builtin.uri:
+        url: "{{ lookup('ansible.builtin.env', 'MAINTENANCE_NTFY_URL') }}"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ lookup('ansible.builtin.env', 'MAINTENANCE_NTFY_TOKEN') }}"
+          Title: "Raport aktualizacji APT"
+          Priority: "{{ 'high' if attention else 'default' }}"
+        body: |
+          Zaktualizowano pakiety: {{ automatic_results | selectattr('packages', 'eq', 'UPDATED') | list | length }} z {{ automatic_results | length }} hostów
+          Pominięte (brak połączenia): {{ skipped | length }}{{ ' (' ~ skipped | join(', ') ~ ')' if skipped else '' }}
+          Zrestartowane: {{ automatic_results | selectattr('reboot', 'eq', 'REBOOTED') | list | length }}
+          {% if attention %}
+          Wymagają interwencji:
+          {% for row in attention %}
+          - {{ row.host }} — {{ row.action }}
+          {% endfor %}
+          {% else %}
+          Wymagają interwencji: brak
+          {% endif %}
+        status_code: 200
+      vars:
+        skipped: "{{ automatic_results | selectattr('status', 'eq', 'SKIPPED') | map(attribute='host') | list }}"
+        attention: "{{ automatic_results | selectattr('action') | list }}"
+      delegate_to: localhost
+      run_once: true
+      no_log: true
 
     - name: Fail unsuccessful automatic maintenance after the summary
       ansible.builtin.fail:
