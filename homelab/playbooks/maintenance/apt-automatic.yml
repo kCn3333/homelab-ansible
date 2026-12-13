@@ -2,10 +2,24 @@
 - name: Run automatic APT maintenance
   hosts: update_automatic
   become: true
-  gather_facts: true
+  gather_facts: false
   serial: 1
   order: inventory
   tasks:
+    - name: Gather host facts before maintenance
+      ansible.builtin.setup:
+      register: automatic_host_facts
+      ignore_unreachable: true
+
+    - name: Record skipped maintenance for an unreachable host
+      ansible.builtin.set_fact:
+        automatic_maintenance_status: SKIPPED
+      when: automatic_host_facts is unreachable
+
+    - name: Skip maintenance for an unreachable host
+      ansible.builtin.meta: end_host
+      when: automatic_host_facts is unreachable
+
     - name: Run guarded automatic maintenance
       block:
         - name: Require a Debian-family system
@@ -264,4 +278,4 @@
     - name: Fail unsuccessful automatic maintenance after the summary
       ansible.builtin.fail:
         msg: Automatic APT maintenance failed. See the result table and the original task error above.
-      when: automatic_maintenance_status | default('INCOMPLETE') != 'OK'
+      when: automatic_maintenance_status | default('INCOMPLETE') not in ['OK', 'SKIPPED']
