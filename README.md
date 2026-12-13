@@ -15,10 +15,11 @@ private Semaphore inventory and Key Store.
 
 - `ansible.cfg` has no default inventory; select the private inventory explicitly.
 - SSH host-key checking is enabled.
-- APT playbooks target only `update_standard` or `update_automatic` and run
-  serially. Automatic maintenance does not reboot.
-- Reboot requires one host from `reboot_approved`, a matching target variable,
-  a reboot marker and no failed systemd units.
+- Standard APT maintenance runs serially. Automatic maintenance processes
+  `update_automatic` hosts in batches of two. Each host advances independently.
+- Automatic reboot requires membership in `reboot_approved`, a pending reboot
+  marker and healthy systemd. Manual reboot also requires one explicitly
+  selected host and a matching target variable.
 - K3s power playbooks require the complete cluster without `--limit`.
 - K3s shutdown requires two confirmations and checks Node and Longhorn state.
 - UFW rules use private inventory values and preserve unrelated rules and

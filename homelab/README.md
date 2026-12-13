@@ -13,8 +13,8 @@ The private Semaphore `static-yaml` inventory may use these abstract groups:
   APT maintenance policy;
 - `update_automatic`: explicit safety gate for systems eligible for automatic
   distribution upgrades and cleanup;
-- `reboot_approved`: temporary, explicit safety gate for a single host whose
-  pending reboot has been manually approved;
+- `reboot_approved`: hosts approved for a pending reboot during automatic
+  maintenance or through the manual reboot playbook;
 - `controllers`: appliance-like service controllers;
 - `edge`: DNS, proxy, load-balancer, or public-facing systems;
 - `infrastructure`: supporting compute, backup, and monitoring systems;
@@ -52,15 +52,15 @@ into the separate cluster project.
   reboot requirement, and remaining safe-upgrade candidates. The table respects
   `--limit`; cache refreshes alone do not count as package upgrades. The playbook
   still stops immediately on an error before reaching the final summary.
-- `playbooks/maintenance/apt-automatic.yml`: processes one explicitly selected
-  `update_automatic` host at a time, performs an APT distribution upgrade,
+- `playbooks/maintenance/apt-automatic.yml`: processes selected `update_automatic`
+  hosts in batches of two, performs an APT distribution upgrade,
   removes obsolete packages with purge, runs autoclean and clean, and fails if
   maintenance introduces a new failed systemd unit. After reloading systemd,
   it clears only orphaned failed entries whose unit files are no longer present.
   Failed units that already existed before maintenance are reported but do not
   incorrectly mark the APT run as failed. A final table lists each selected host,
   maintenance result, whether APT upgraded packages (`UPDATED` or `UP TO DATE`),
-  and whether a reboot is required (`YES` or `NO`). Unavailable results are
+  and the reboot outcome (`REBOOTED`, `PENDING`, or `NOT REQUIRED`). Unavailable results are
   marked `UNKNOWN`; cache refreshes and cleanup alone do not count as upgrades.
 - `playbooks/maintenance/reboot-required.yml`: reboots exactly one manually
   approved host from `reboot_approved`, then validates the reboot-required
@@ -72,28 +72,22 @@ Autoremove and automatic reboot are disabled. Package installation scripts may
 nevertheless restart individual services associated with updated packages; the
 playbook does not add any host or service restart handlers.
 
-Automatic maintenance also never reboots a host. When a reboot is required or
-maintenance fails, it sends a notification through the URL and bearer token in
-`MAINTENANCE_NTFY_URL` and `MAINTENANCE_NTFY_TOKEN`. These values must be
-provided only as secret environment variables in Semaphore and must never be
-stored in this repository. A completely successful run that does not require a
-reboot sends no notification. Package installation scripts may still restart
-their own services during a distribution upgrade. A host failure triggers that
-host's notification and failure result without preventing the next
-`update_automatic` host from being processed. Rescued maintenance errors are
-recorded immediately and reported as failed tasks after the final table, so
-Semaphore still marks the job as failed. Unreachable hosts remain subject to
-Ansible's normal connection-failure handling.
+During automatic maintenance each host advances independently within its batch.
+The next batch starts when both hosts finish. A host that is unreachable at
+initial fact gathering is marked `SKIPPED`. After a successful upgrade and
+systemd checks, a pending reboot triggers an automatic restart only for members
+of `reboot_approved`. Membership grants approval on every run. Other hosts
+with a pending reboot receive a notification.
 
-Reboots are deliberately separate from automatic APT maintenance. The
-automatic workflow only sends a notification when a reboot is required. The
-reboot playbook has no schedule and targets only the private Semaphore group
-`reboot_approved`. An operator must limit execution to exactly one host and
-provide an identical `reboot_target`; both conditions are checked before any
-change. The host must have `/var/run/reboot-required`, and any failed systemd
-unit blocks the reboot pending separate diagnosis. After the host returns over
-SSH, the playbook requires the reboot marker to be absent and systemd to report
-no failed units.
+Both reboot workflows require healthy systemd before the restart. After SSH
+returns they verify that the reboot marker has cleared and systemd is healthy.
+A verified reboot sends a completion notification. A maintenance or reboot
+failure triggers a failure notification and a failed job after the summary.
+Notifications use `MAINTENANCE_NTFY_URL` and `MAINTENANCE_NTFY_TOKEN` from
+the Semaphore secret environment.
+
+The standalone reboot playbook additionally requires the operator to limit
+execution to exactly one approved host and supply a matching `reboot_target`.
 
 For an abstract host selected from private inventory, an invocation is:
 

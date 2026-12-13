@@ -3,7 +3,8 @@
   hosts: update_automatic
   become: true
   gather_facts: false
-  serial: 1
+  serial: 2
+  strategy: free
   order: inventory
   tasks:
     - name: Gather host facts before maintenance
@@ -178,6 +179,12 @@
               Automatic maintenance introduced failed systemd units:
               {{ automatic_new_failed_units | join(', ') }}
 
+        - name: Perform and verify approved reboot when required
+          ansible.builtin.include_tasks: ../../tasks/approved-reboot.yml
+          when:
+            - automatic_reboot_required.stat.exists
+            - "'reboot_approved' in group_names"
+
         - name: Notify that a reboot is required
           ansible.builtin.uri:
             url: >-
@@ -196,7 +203,9 @@
           delegate_to: localhost
           become: false
           no_log: true
-          when: automatic_reboot_required.stat.exists | default(false)
+          when:
+            - automatic_reboot_required.stat.exists
+            - "'reboot_approved' not in group_names"
 
         - name: Record successful automatic maintenance
           ansible.builtin.set_fact:
@@ -210,8 +219,8 @@
               upgrade_performed: "{{ automatic_apt_upgrade.changed | default(false) }}"
               autoremove_performed: >-
                 {{ automatic_apt_autoremove.changed | default(false) }}
-              reboot_required: >-
-                {{ automatic_reboot_required.stat.exists | default(false) }}
+              reboot_was_required: "{{ automatic_reboot_required.stat.exists }}"
+              reboot_verified: "{{ maintenance_reboot_verified | default(false) }}"
               failed_systemd_units: >-
                 {{ automatic_failed_unit_names_after_maintenance | length }}
               preexisting_failed_systemd_units: >-
@@ -254,19 +263,25 @@
       ansible.builtin.set_fact:
         automatic_maintenance_result_table: |
           {% set width = ([4] + (ansible_play_hosts_all | map('length') | list)) | max %}
-          {{ '%-*s | %-10s | %-14s | %s' | format(width, 'HOST', 'RESULT', 'APT UPGRADE', 'REBOOT REQUIRED') }}
+          {{ '%-*s | %-10s | %-14s | %s' | format(width, 'HOST', 'RESULT', 'APT UPGRADE', 'REBOOT') }}
           {{ '-' * width }}-+------------+----------------+----------------
           {% for host in ansible_play_hosts_all %}
           {% set h = hostvars[host] %}
           {% set upgrade = h.automatic_apt_upgrade | default({}) %}
           {% set reboot = (h.automatic_reboot_required | default({})).get('stat', {}) %}
+          {% set reboot_status = 'UNKNOWN' %}
+          {% if h.maintenance_reboot_verified | default(false) %}
+          {% set reboot_status = 'REBOOTED' %}
+          {% elif 'exists' in reboot and h.approved_reboot_result is undefined %}
+          {% set reboot_status = 'PENDING' if reboot.exists else 'NOT REQUIRED' %}
+          {% endif %}
           {% set packages = 'UNKNOWN' %}
           {% if upgrade.get('failed', false) or upgrade.get('unreachable', false) %}
           {% set packages = 'FAILED' %}
           {% elif 'changed' in upgrade and not upgrade.get('skipped', false) %}
           {% set packages = 'UPDATED' if upgrade.changed else 'UP TO DATE' %}
           {% endif %}
-          {{ '%-*s | %-10s | %-14s | %s' | format(width, host, h.automatic_maintenance_status | default('INCOMPLETE'), packages, ('YES' if reboot.exists else 'NO') if 'exists' in reboot else 'UNKNOWN') }}
+          {{ '%-*s | %-10s | %-14s | %s' | format(width, host, h.automatic_maintenance_status | default('INCOMPLETE'), packages, reboot_status) }}
           {% endfor %}
       run_once: true
 
