@@ -282,19 +282,26 @@
         headers:
           Authorization: "Bearer {{ lookup('ansible.builtin.env', 'MAINTENANCE_NTFY_TOKEN') }}"
           Title: "Raport aktualizacji APT"
+          X-Markdown: "true"
           Priority: "{{ 'high' if attention else 'default' }}"
         body: |
-          Zaktualizowano pakiety: {{ automatic_results | selectattr('packages', 'eq', 'UPDATED') | list | length }} z {{ automatic_results | length }} hostów
-          Pominięte (brak połączenia): {{ skipped | length }}{{ ' (' ~ skipped | join(', ') ~ ')' if skipped else '' }}
-          Zrestartowane: {{ automatic_results | selectattr('reboot', 'eq', 'REBOOTED') | list | length }}
+          - 🟢 Zaktualizowano pakiety: {{ automatic_results | selectattr('packages', 'eq', 'UPDATED') | list | length }} z {{ automatic_results | length }} hostów
+          - ⏭️ Pominięte (brak połączenia): {{ skipped | length }}{{ ' (' ~ skipped | join(', ') ~ ')' if skipped else '' }}
+          - 🔄 Zrestartowane: {{ automatic_results | selectattr('reboot', 'eq', 'REBOOTED') | list | length }}
+
           {% if attention %}
-          Wymagają interwencji:
+          ⚠️ **Wymagają interwencji**
+
           {% for row in attention %}
           - {{ row.host }} — {{ row.action }}
           {% endfor %}
           {% else %}
-          Wymagają interwencji: brak
+          ✅ Wymagają interwencji: brak
           {% endif %}
+
+          ```
+          {{ automatic_maintenance_result_table | trim }}
+          ```
         status_code: 200
       vars:
         skipped: "{{ automatic_results | selectattr('status', 'eq', 'SKIPPED') | map(attribute='host') | list }}"
