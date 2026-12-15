@@ -286,7 +286,7 @@
           Priority: "{{ 'high' if attention else 'default' }}"
         body: |
           - 🆙 Zaktualizowane: {{ automatic_results | selectattr('packages', 'eq', 'UPDATED') | list | length }} z {{ automatic_results | length }}
-          - ⏹️ Pominięte (brak SSH): {{ automatic_results | selectattr('status', 'eq', 'SKIPPED') | list | length }}
+          - ⬜ Pominięte (brak SSH): {{ automatic_results | selectattr('status', 'eq', 'SKIPPED') | list | length }}
           - 🔄 Zrestartowane: {{ automatic_results | selectattr('reboot', 'eq', 'REBOOTED') | list | length }}
 
           {% if attention %}
@@ -301,20 +301,12 @@
 
           ```
           {% set width = ([4] + (automatic_results | map(attribute='host') | map('length') | list)) | max %}
-          {{ '%-*s | STAN' | format(width, 'HOST') }}
-          {{ '-' * width }}-+-------------
+          {{ '%-*s | APT | RESTART' | format(width, 'HOST') }}
+          {{ '-' * width }}-+-----+--------
           {% for row in automatic_results %}
-          {% set state = package_icons.get(row.packages, 'ℹ️') %}
-          {% if row.status == 'SKIPPED' %}
-          {% set state = '⏹️' %}
-          {% elif row.status != 'OK' %}
-          {% set state = 'ℹ️ błąd' if row.status == 'FAILED' else 'ℹ️ przerwano' %}
-          {% elif row.reboot == 'REBOOTED' %}
-          {% set state = state ~ ' 🔄 OK' %}
-          {% elif row.reboot == 'PENDING' %}
-          {% set state = state ~ ' ℹ️' %}
-          {% endif %}
-          {{ '%-*s | %s' | format(width, row.host, state) }}
+          {% set apt = '⬜' if row.status == 'SKIPPED' else package_icons.get(row.packages, 'ℹ️') %}
+          {% set reboot = reboot_icons.get(row.reboot, '—' if row.status == 'SKIPPED' else '?') %}
+          {{ '%-*s | %s  | %s' | format(width, row.host, apt, reboot) }}
           {% endfor %}
           ```
         status_code: 200
@@ -322,6 +314,10 @@
         package_icons:
           UPDATED: 🆙
           UP TO DATE: ☑️
+        reboot_icons:
+          REBOOTED: 🔄
+          PENDING: ℹ️
+          NOT REQUIRED: —
         attention: "{{ automatic_results | selectattr('action') | list }}"
       delegate_to: localhost
       run_once: true
