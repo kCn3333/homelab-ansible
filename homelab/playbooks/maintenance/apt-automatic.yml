@@ -285,26 +285,43 @@
           X-Markdown: "true"
           Priority: "{{ 'high' if attention else 'default' }}"
         body: |
-          - 🟢 Zaktualizowano pakiety: {{ automatic_results | selectattr('packages', 'eq', 'UPDATED') | list | length }} z {{ automatic_results | length }} hostów
-          - ⏭️ Pominięte (brak połączenia): {{ skipped | length }}{{ ' (' ~ skipped | join(', ') ~ ')' if skipped else '' }}
+          - 🆙 Zaktualizowane: {{ automatic_results | selectattr('packages', 'eq', 'UPDATED') | list | length }} z {{ automatic_results | length }}
+          - ⏹️ Pominięte (brak SSH): {{ automatic_results | selectattr('status', 'eq', 'SKIPPED') | list | length }}
           - 🔄 Zrestartowane: {{ automatic_results | selectattr('reboot', 'eq', 'REBOOTED') | list | length }}
 
           {% if attention %}
-          ⚠️ **Wymagają interwencji**
+          ℹ️ **Wymagają interwencji**
 
           {% for row in attention %}
           - {{ row.host }} — {{ row.action }}
           {% endfor %}
           {% else %}
-          ✅ Wymagają interwencji: brak
+          ☑️ Brak wymaganych działań
           {% endif %}
 
           ```
-          {{ automatic_maintenance_result_table | trim }}
+          {% set width = ([4] + (automatic_results | map(attribute='host') | map('length') | list)) | max %}
+          {{ '%-*s | STAN' | format(width, 'HOST') }}
+          {{ '-' * width }}-+-------------
+          {% for row in automatic_results %}
+          {% set state = package_icons.get(row.packages, 'ℹ️') %}
+          {% if row.status == 'SKIPPED' %}
+          {% set state = '⏹️' %}
+          {% elif row.status != 'OK' %}
+          {% set state = 'ℹ️ błąd' if row.status == 'FAILED' else 'ℹ️ przerwano' %}
+          {% elif row.reboot == 'REBOOTED' %}
+          {% set state = state ~ ' 🔄 OK' %}
+          {% elif row.reboot == 'PENDING' %}
+          {% set state = state ~ ' ℹ️' %}
+          {% endif %}
+          {{ '%-*s | %s' | format(width, row.host, state) }}
+          {% endfor %}
           ```
         status_code: 200
       vars:
-        skipped: "{{ automatic_results | selectattr('status', 'eq', 'SKIPPED') | map(attribute='host') | list }}"
+        package_icons:
+          UPDATED: 🆙
+          UP TO DATE: ☑️
         attention: "{{ automatic_results | selectattr('action') | list }}"
       delegate_to: localhost
       run_once: true
